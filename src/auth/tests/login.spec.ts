@@ -79,6 +79,9 @@ describe('login', () => {
       code_challenge_method: 'S256',
       resource: 'https://api.example.com',
     });
+    expect(String(params.scope).split(' ')).toEqual(
+      expect.arrayContaining(['openid', 'email', 'profile', 'functions:write', 'deployments:write', 'projects:write']),
+    );
     expect(exchangeCodeForToken).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'code-123', client_id: 'cli-client', redirect_uri: params.redirect_uri }),
     );

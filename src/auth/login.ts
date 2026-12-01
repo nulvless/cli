@@ -5,8 +5,9 @@ import type { CredentialStore } from '../credentials/credential-store';
 import { storedSessionFrom, type IssuedTokens } from '../credentials/session';
 import { listenForCallback } from './loopback';
 import { codeChallenge, randomState, randomVerifier } from './pkce';
+import { PLATFORM_PERMISSIONS } from './platform-permissions';
 
-const SCOPE = 'openid email profile';
+const SCOPE = ['openid', 'email', 'profile', ...PLATFORM_PERMISSIONS].join(' ');
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 async function withPlatformClient<T>(platform: Platform, run: (client: ReturnType<typeof createClient>) => Promise<T>) {
