@@ -15,6 +15,15 @@ describe('listenForCallback', () => {
     callback.close();
   });
 
+  it('accepts the issuer the authorization server adds to the redirect (RFC 9207)', async () => {
+    const callback = await listenForCallback('state-1', 5_000);
+    const issuer = encodeURIComponent('https://ns85oyb5rzwjxqgsnrl6x97a.nulvless.co/auth');
+    void fetch(`${callback.redirectUri}?code=abc&state=state-1&iss=${issuer}`, { redirect: 'manual' });
+
+    await expect(callback.code).resolves.toBe('abc');
+    callback.close();
+  });
+
   it('shows the failure in the browser when the sign-in cannot finish', async () => {
     const callback = await listenForCallback('state-1', 5_000);
     const browser = fetch(`${callback.redirectUri}?code=abc&state=state-1`);

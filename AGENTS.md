@@ -15,6 +15,15 @@ node dist/index.js --help
 
 Run `npm test`, `npm run typecheck` and `npm run lint` before finishing a change.
 
+## Releasing
+
+Bump `version` in `package.json` and `package-lock.json`, commit, then push a
+matching tag (`v0.3.14`). `.github/workflows/release.yml` checks the tag against
+`package.json`, runs the checks, publishes to npm with provenance through
+trusted publishing and creates the GitHub release. Versions with a pre-release
+suffix (`1.0.0-beta.1`) go to the `next` dist-tag. Never run `npm publish` by
+hand.
+
 ## Conventions
 
 - TypeScript, ESM, Node.js 20+. Commands live in `src/commands/`, one file per
