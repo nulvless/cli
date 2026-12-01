@@ -39,6 +39,13 @@ function memoryStore(): CredentialStore & { current: StoredSession | null } {
   };
 }
 
+const catalog = jest.fn(async (_url: URL, _init?: RequestInit) =>
+  Response.json([
+    { value: 'functions:write', description: 'Create, update and delete functions' },
+    { value: 'projects:delete', description: 'Delete projects' },
+  ]),
+) as unknown as jest.Mock & typeof fetch;
+
 let browserLanding: Promise<Response>;
 
 async function browserApproves(url: string) {
@@ -51,6 +58,7 @@ async function browserApproves(url: string) {
 
 describe('login', () => {
   beforeEach(() => {
+    jest.clearAllMocks();
     authorize.mockImplementation(async (params: Record<string, string>) => {
       const url = new URL('https://io.example.com/oauth/authorize');
       for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
@@ -68,7 +76,7 @@ describe('login', () => {
 
     const waitForApproval = jest.fn((approval: Promise<string>) => approval) as unknown as <T>(approval: Promise<T>) => Promise<T>;
 
-    await login({ platform, store, showUrl: (url) => shown.push(url), openBrowser: browserApproves, waitForApproval });
+    await login({ platform, store, showUrl: (url) => shown.push(url), openBrowser: browserApproves, waitForApproval, fetchImpl: catalog });
 
     expect(waitForApproval).toHaveBeenCalledTimes(1);
 
@@ -79,9 +87,8 @@ describe('login', () => {
       code_challenge_method: 'S256',
       resource: 'https://api.example.com',
     });
-    expect(String(params.scope).split(' ')).toEqual(
-      expect.arrayContaining(['openid', 'email', 'profile', 'functions:write', 'deployments:write', 'projects:write']),
-    );
+    expect(String(params.scope).split(' ')).toEqual(['openid', 'email', 'profile', 'functions:write', 'projects:delete']);
+    expect(String(catalog.mock.calls[0]?.[0])).toBe('https://api.example.com/platform/permissions');
     expect(exchangeCodeForToken).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'code-123', client_id: 'cli-client', redirect_uri: params.redirect_uri }),
     );
@@ -97,7 +104,7 @@ describe('login', () => {
   });
 
   it('sends the browser to the hosted success page once the session is stored', async () => {
-    await login({ platform, store: memoryStore(), showUrl: () => undefined, openBrowser: browserApproves });
+    await login({ platform, store: memoryStore(), showUrl: () => undefined, openBrowser: browserApproves, fetchImpl: catalog });
 
     const landing = await browserLanding;
     expect(landing.status).toBe(302);
@@ -114,6 +121,7 @@ describe('login', () => {
       openBrowser: async () => {
         throw new Error('no display');
       },
+      fetchImpl: catalog,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     await browserApproves(shown);
@@ -126,12 +134,33 @@ describe('login', () => {
     exchangeCodeForToken.mockResolvedValueOnce({ data: null, error: { message: 'invalid_grant' } });
 
     await expect(
-      login({ platform, store: memoryStore(), showUrl: () => undefined, openBrowser: browserApproves }),
+      login({ platform, store: memoryStore(), showUrl: () => undefined, openBrowser: browserApproves, fetchImpl: catalog }),
     ).rejects.toThrow('Could not finish the sign-in: invalid_grant');
 
     const landing = await browserLanding;
     expect(landing.status).toBe(400);
     expect(await landing.text()).toContain('Could not finish the sign-in: invalid_grant');
+  });
+
+  it('stops before opening the browser when the API does not list its permissions', async () => {
+    const openBrowser = jest.fn();
+    const unavailable = jest.fn(async () => new Response('', { status: 503 })) as unknown as typeof fetch;
+
+    await expect(
+      login({ platform, store: memoryStore(), showUrl: jest.fn(), openBrowser, fetchImpl: unavailable }),
+    ).rejects.toThrow('The Nulvless API did not list its permissions (status 503).');
+    expect(authorize).not.toHaveBeenCalled();
+    expect(openBrowser).not.toHaveBeenCalled();
+  });
+
+  it('explains when the API cannot be reached', async () => {
+    const offline = jest.fn(async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+
+    await expect(
+      login({ platform, store: memoryStore(), showUrl: jest.fn(), openBrowser: jest.fn(), fetchImpl: offline }),
+    ).rejects.toThrow('Could not reach the Nulvless API at api.example.com to start the sign-in.');
   });
 
   it('needs an OAuth client', async () => {

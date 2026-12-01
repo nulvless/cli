@@ -1,29 +1,21 @@
-export const PLATFORM_PERMISSIONS = [
-  'org:write',
-  'org:delete',
-  'members:manage',
-  'audit-logs:read',
-  'billing:read',
-  'billing:write',
-  'projects:create',
-  'projects:write',
-  'projects:delete',
-  'environments:compare',
-  'deployments:write',
-  'functions:write',
-  'secrets:read',
-  'secrets:write',
-  'domains:write',
-  'api-keys:read',
-  'api-keys:write',
-  'auth-settings:read',
-  'auth-settings:write',
-  'notifications:read',
-  'notifications:write',
-  'users:read',
-  'users:write',
-  'payments:read',
-  'payments:write',
-  'applications:read',
-  'assistant:use',
-];
+import { SignInError } from '../errors';
+import type { Platform } from '../platform';
+
+interface PlatformPermission {
+  value: string;
+  description: string;
+}
+
+export async function platformPermissionsOf(platform: Platform, fetchImpl: typeof fetch): Promise<string[]> {
+  const url = new URL('/platform/permissions', platform.apiUrl);
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { headers: { Accept: 'application/json' } });
+  } catch {
+    throw new SignInError(`Could not reach the Nulvless API at ${url.host} to start the sign-in.`);
+  }
+  if (!response.ok) throw new SignInError(`The Nulvless API did not list its permissions (status ${response.status}).`);
+
+  const permissions = (await response.json()) as PlatformPermission[];
+  return permissions.map((permission) => permission.value);
+}

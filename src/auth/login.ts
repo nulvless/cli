@@ -5,9 +5,9 @@ import type { CredentialStore } from '../credentials/credential-store';
 import { storedSessionFrom, type IssuedTokens } from '../credentials/session';
 import { listenForCallback } from './loopback';
 import { codeChallenge, randomState, randomVerifier } from './pkce';
-import { PLATFORM_PERMISSIONS } from './platform-permissions';
+import { platformPermissionsOf } from './platform-permissions';
 
-const SCOPE = ['openid', 'email', 'profile', ...PLATFORM_PERMISSIONS].join(' ');
+const IDENTITY_SCOPES = ['openid', 'email', 'profile'];
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 async function withPlatformClient<T>(platform: Platform, run: (client: ReturnType<typeof createClient>) => Promise<T>) {
@@ -30,14 +30,18 @@ export async function login({
   showUrl,
   openBrowser,
   waitForApproval = (approval) => approval,
+  fetchImpl = fetch,
 }: {
   platform: Platform;
   store: CredentialStore;
   showUrl: (url: string) => void;
   openBrowser: (url: string) => Promise<void>;
   waitForApproval?: <T>(approval: Promise<T>) => Promise<T>;
+  fetchImpl?: typeof fetch;
 }) {
   if (!platform.clientId) throw new LoginNotConfiguredError();
+
+  const scope = [...IDENTITY_SCOPES, ...(await platformPermissionsOf(platform, fetchImpl))].join(' ');
 
   const verifier = randomVerifier();
   const state = randomState();
@@ -50,7 +54,7 @@ export async function login({
         redirect_uri: callback.redirectUri,
         code_challenge: codeChallenge(verifier),
         code_challenge_method: 'S256',
-        scope: SCOPE,
+        scope,
         resource: platform.apiAudience,
         state,
       });
