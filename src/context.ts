@@ -56,7 +56,7 @@ export const createContext: ContextFactory = async (flags) => {
   const platform = platformFrom(env);
   const store = await defaultCredentialStore(env);
   const prompter = terminalPrompter(isInteractive(env));
-  const token = () => accessToken({ env, store, refresh: refreshWith(platform) });
+  const token = () => accessToken({ env, store, refresh: refreshWith(platform), audience: platform.apiAudience });
   const output = createOutput(Boolean(flags.json), process, {
     decorated: !flags.json && Boolean(process.stderr.isTTY) && !env.CI,
     hyperlinks: supportsHyperlinks(env),

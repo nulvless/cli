@@ -50,6 +50,7 @@ export async function login({
         code_challenge: codeChallenge(verifier),
         code_challenge_method: 'S256',
         scope: SCOPE,
+        resource: platform.apiAudience,
         state,
       });
       if (authorization.error) throw new SignInError(`Could not start the sign-in: ${messageOf(authorization.error)}`);
@@ -70,7 +71,7 @@ export async function login({
         throw failure;
       }
 
-      await store.write(storedSessionFrom(data, Date.now()));
+      await store.write({ ...storedSessionFrom(data, Date.now()), audience: platform.apiAudience });
       callback.redirectBrowserTo(`${platform.consoleUrl}/cli/authorized`);
       return data;
     });

@@ -7,6 +7,7 @@ export interface StoredSession {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number;
+  audience?: string;
 }
 
 export interface CredentialStore {

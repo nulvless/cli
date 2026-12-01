@@ -16,6 +16,7 @@ const platform: Platform = {
   issuer: 'https://io.example.com',
   publishableKey: 'pk-test',
   apiUrl: 'https://api.example.com',
+  apiAudience: 'https://api.example.com',
   clientId: 'cli-client',
   docsUrl: 'https://www.example.com',
   examplesUrl: 'https://examples.example.com',
@@ -76,12 +77,17 @@ describe('login', () => {
       client_id: 'cli-client',
       redirect_uri: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/callback$/),
       code_challenge_method: 'S256',
+      resource: 'https://api.example.com',
     });
     expect(exchangeCodeForToken).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'code-123', client_id: 'cli-client', redirect_uri: params.redirect_uri }),
     );
     expect(exchangeCodeForToken.mock.calls[0]?.[0].code_verifier).toEqual(expect.any(String));
-    expect(store.current).toMatchObject({ accessToken: 'access-1', refreshToken: 'refresh-1' });
+    expect(store.current).toMatchObject({
+      accessToken: 'access-1',
+      refreshToken: 'refresh-1',
+      audience: 'https://api.example.com',
+    });
     expect(shown).toHaveLength(1);
     expect(new URL(shown[0]!).searchParams.has('prompt')).toBe(false);
     expect(dispose).toHaveBeenCalled();
