@@ -1022,7 +1022,14 @@ const userRoutes = {
   },
   '/projects/shop/users/usr_1': { id: 'usr_1', email: 'ada@acme.com', profile: { name: 'Ada' } },
   '/projects/shop/users/usr_1/sessions': [
-    { id: 'ses_1', aal: 'aal2', created_at: '2026-11-03T10:00:00.000Z', finger_print: { browser: { name: 'Firefox' }, os: { name: 'Linux' } } },
+    {
+      id: 'ses_1',
+      aal: 'aal2',
+      device: { hash: 'h1', type: 'desktop', browser: { name: 'Firefox', major: '133' }, os: { name: 'Linux' }, model: null },
+      last: { ip: '179.240.17.188', user_agent: 'Mozilla/5.0', location: { country: 'BR', region: 'SP', city: 'São Paulo' } },
+      authenticated_at: '2026-11-03T10:00:00.000Z',
+      last_active_at: '2026-11-04T10:00:00.000Z',
+    },
   ],
   '/projects/shop/users/usr_1/factors': [{ id: 'fac_1', type: 'totp', created_at: '2026-10-01T00:00:00.000Z' }],
 };
@@ -1118,7 +1125,7 @@ describe('users', () => {
 
     await cli.run('users', 'sessions', 'usr_1');
 
-    expect(cli.stdout.join('')).toMatch(/ses_1\s+Firefox on Linux\s+aal2/);
+    expect(cli.stdout.join('')).toMatch(/ses_1\s+Firefox on Linux\s+São Paulo, BR, 179\.240\.17\.188\s+aal2/);
   });
 
   it('lists and removes MFA factors', async () => {

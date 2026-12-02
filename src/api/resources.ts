@@ -1,3 +1,4 @@
+import type { Session } from '@nulvless/nulvless-js';
 import type { Api } from './http';
 import { MAX_PAGE_SIZE, type Page, type PageRequest } from '../pagination';
 
@@ -197,13 +198,6 @@ export interface ProjectUser {
   is_confirmed?: boolean;
   is_banned?: boolean;
   last_sign_in_at?: string | null;
-}
-
-export interface UserSession {
-  id: string;
-  aal?: string;
-  created_at: string;
-  finger_print?: { browser?: { name?: string }; os?: { name?: string } };
 }
 
 export interface UserFactor {
@@ -539,7 +533,7 @@ export const resources = {
     }),
 
   userSessions: (api: Api, scope: Scope, environment: string, id: string) =>
-    api.get<UserSession[]>(`${usersPath(scope)}/${encodeURIComponent(id)}/sessions`, {
+    api.get<Session[]>(`${usersPath(scope)}/${encodeURIComponent(id)}/sessions`, {
       organization: scope.organization,
       query: { environment },
     }),

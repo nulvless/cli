@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
-import { resources, type ProjectUser, type UserSession } from '../api/resources';
+import type { Session } from '@nulvless/nulvless-js';
+import { resources, type ProjectUser } from '../api/resources';
 import type { ContextFactory } from '../context';
 import { CliError } from '../errors';
 import { environmentLabel, environmentOption } from '../environment-option';
@@ -57,10 +58,15 @@ function identifier(user: ProjectUser) {
   return user.phone ? `${user.phone.code ?? ''}${user.phone.number ?? ''}` : '';
 }
 
-function device(session: UserSession) {
-  const browser = session.finger_print?.browser?.name;
-  const os = session.finger_print?.os?.name;
-  return [browser, os].filter(Boolean).join(' on ');
+function device(session: Session) {
+  const browser = session.device?.browser.name;
+  const place = session.device?.model || session.device?.os.name;
+  return [browser, place].filter(Boolean).join(' on ');
+}
+
+function lastSeenFrom(session: Session) {
+  const { location, ip } = session.last;
+  return [location?.city, location?.country, ip].filter(Boolean).join(', ');
 }
 
 const yesNo = (value: boolean | undefined) => (value ? 'yes' : 'no');
@@ -229,8 +235,10 @@ export function registerUserCommands(program: Command, context: ContextFactory) 
         [
           { header: 'ID', value: (session) => session.id },
           { header: 'DEVICE', value: device },
-          { header: 'LEVEL', value: (session) => session.aal ?? '' },
-          { header: 'STARTED', value: (session) => new Date(session.created_at).toLocaleString() },
+          { header: 'FROM', value: lastSeenFrom },
+          { header: 'LEVEL', value: (session) => session.aal },
+          { header: 'LAST ACTIVE', value: (session) => new Date(session.last_active_at).toLocaleString() },
+          { header: 'STARTED', value: (session) => new Date(session.authenticated_at).toLocaleString() },
         ],
         { message: `${id} has no active sessions.` },
       );
