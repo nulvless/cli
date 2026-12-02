@@ -2,11 +2,19 @@ import pc from 'picocolors';
 import { createApi, type Api } from './api/http';
 import type { Scope } from './api/resources';
 import { refreshWith } from './auth/login';
+import { permissionsMissingFrom } from './auth/platform-permissions';
 import { elevateSession, sudoClientFor } from './auth/sudo';
 import { defaultCredentialStore, type CredentialStore } from './credentials/credential-store';
 import { accessToken } from './credentials/session';
 import type { FetchText } from './examples';
-import { CancelledError, CliError, SessionExpiredError, TokenRejectedError } from './errors';
+import {
+  CancelledError,
+  CliError,
+  type ForbiddenError,
+  OutdatedSignInError,
+  SessionExpiredError,
+  TokenRejectedError,
+} from './errors';
 import { createOutput, type Output } from './output';
 import { platformFrom, type Platform } from './platform';
 import { offerToLink, resolveOrganization, resolveScope } from './scope';
@@ -87,11 +95,17 @@ export const createContext: ContextFactory = async (flags) => {
     return workspace ? readWorkspaceConfig(workspace) : {};
   };
 
+  const explainForbidden = async (failure: ForbiddenError): Promise<CliError> => {
+    const missing = await permissionsMissingFrom(await token(), platform, fetch).catch(() => []);
+    return missing.length ? new OutdatedSignInError(missing) : failure;
+  };
+
   const api = createApi({
     baseUrl: platform.apiUrl,
     token,
     unauthorized: () => (env.NULVLESS_TOKEN ? new TokenRejectedError() : new SessionExpiredError()),
     ...(prompter.interactive && !env.NULVLESS_TOKEN ? { elevate: elevateForRequest } : {}),
+    ...(env.NULVLESS_TOKEN ? {} : { explainForbidden }),
   });
 
   return {

@@ -1,4 +1,4 @@
-import { ForbiddenError, SessionExpiredError, SudoRequiredError } from '../../errors';
+import { CliError, ForbiddenError, SessionExpiredError, SudoRequiredError } from '../../errors';
 import { createApi } from '../http';
 import { resources } from '../resources';
 
@@ -81,6 +81,20 @@ describe('createApi', () => {
 
     await expect(api.post('/keys')).rejects.toBeInstanceOf(SudoRequiredError);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the caller explain a 403', async () => {
+    const explained = new CliError('Sign in again.');
+    const explainForbidden = jest.fn(async () => explained);
+    const api = createApi({
+      baseUrl: 'https://api.example.com',
+      token: async () => 't',
+      fetchImpl: jest.fn(async () => jsonResponse(403, { message: 'Only owners can do this.' })),
+      explainForbidden,
+    });
+
+    await expect(api.get('/projects')).rejects.toBe(explained);
+    expect(explainForbidden).toHaveBeenCalledWith(new ForbiddenError('Only owners can do this.'));
   });
 
   it('keeps the API message on 403', async () => {

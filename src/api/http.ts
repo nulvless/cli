@@ -58,12 +58,14 @@ export function createApi({
   unauthorized = () => new SessionExpiredError(),
   fetchImpl = fetch,
   elevate,
+  explainForbidden,
 }: {
   baseUrl: string;
   token: () => Promise<string>;
   unauthorized?: () => CliError;
   fetchImpl?: typeof fetch;
   elevate?: () => Promise<unknown>;
+  explainForbidden?: (failure: ForbiddenError) => Promise<CliError>;
 }): Api {
   async function send<T>(method: string, path: string, request: ApiRequest = {}, elevated = false): Promise<T> {
     const { organization, query, body, form } = request;
@@ -95,6 +97,7 @@ export function createApi({
         await elevate();
         return send<T>(method, path, request, true);
       }
+      if (failure instanceof ForbiddenError && explainForbidden) throw await explainForbidden(failure);
       throw failure;
     }
     if (response.status === 204) return undefined as T;

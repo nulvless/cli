@@ -1,5 +1,6 @@
 import { SignInError } from '../errors';
 import type { Platform } from '../platform';
+import { claimsOf } from '../jwt';
 
 interface PlatformPermission {
   value: string;
@@ -18,4 +19,16 @@ export async function platformPermissionsOf(platform: Platform, fetchImpl: typeo
 
   const permissions = (await response.json()) as PlatformPermission[];
   return permissions.map((permission) => permission.value);
+}
+
+function scopesOf(token: string): string[] {
+  const { scope } = claimsOf(token);
+  if (Array.isArray(scope)) return scope.filter((value): value is string => typeof value === 'string');
+  return typeof scope === 'string' ? scope.split(' ') : [];
+}
+
+export async function permissionsMissingFrom(token: string, platform: Platform, fetchImpl: typeof fetch): Promise<string[]> {
+  const granted = new Set(scopesOf(token));
+  const catalog = await platformPermissionsOf(platform, fetchImpl);
+  return catalog.filter((permission) => !granted.has(permission));
 }

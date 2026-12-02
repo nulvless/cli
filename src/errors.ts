@@ -52,6 +52,15 @@ export class ForbiddenError extends CliError {
   }
 }
 
+export class OutdatedSignInError extends CliError {
+  constructor(missing: string[]) {
+    super(`Your sign-in was made before Nulvless added ${missing.join(', ')}.`, {
+      exitCode: ExitCode.Unauthorized,
+      hint: 'Run `nulvless login` to sign in again with every permission your role holds.',
+    });
+  }
+}
+
 export class SudoRequiredError extends CliError {
   constructor() {
     super('This action needs you to confirm it is you (sudo).', {
