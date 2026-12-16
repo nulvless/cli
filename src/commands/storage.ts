@@ -4,7 +4,7 @@ import { Option, type Command } from 'commander';
 import { resources, type StorageBucketChanges, type StorageFilePage } from '../api/resources';
 import { formatBytes } from '../bytes';
 import type { ContextFactory } from '../context';
-import { CliError } from '../errors';
+import { CliError, ForbiddenError } from '../errors';
 import { environmentLabel, environmentOption } from '../environment-option';
 import { wholeNumber } from '../pagination';
 import { contentTypeOf, downloadFile, uploadFile } from '../storage-transfer';
@@ -285,10 +285,16 @@ export function registerStorageCommands(program: Command, context: ContextFactor
       const path = options.path ?? basename(source);
       const target = await scope();
       const { size } = await stat(source);
-      const { limits } = await output.task(`Checking the limits of ${options.env}`, () =>
-        resources.storage(api, target, options.env),
+      const limits = await output.task(`Checking the limits of ${options.env}`, () =>
+        resources.storage(api, target, options.env).then(
+          (overview) => overview.limits,
+          (failure: unknown) => {
+            if (failure instanceof ForbiddenError) return null;
+            throw failure;
+          },
+        ),
       );
-      if (size > limits.single_upload_max_size) {
+      if (limits && size > limits.single_upload_max_size) {
         throw new CliError(`${basename(source)} is larger than ${formatBytes(limits.single_upload_max_size)}.`, {
           hint: 'Upload it from the console, which sends large files in parts.',
         });

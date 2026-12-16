@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { stripVTControlCharacters as plain } from 'node:util';
 import type { Api } from '../../api/http';
 import { confirmAction, type Context, type GlobalFlags } from '../../context';
-import { CliError } from '../../errors';
+import { CliError, ForbiddenError } from '../../errors';
 import { createOutput } from '../../output';
 import { buildProgram } from '../../program';
 import type { Prompter } from '../../ui/prompter';
@@ -1378,6 +1378,30 @@ describe('storage', () => {
     expect(url).toBe(signedLink('users/me.png').url);
     expect(init).toMatchObject({ method: 'PUT', headers: { 'content-type': 'image/png' } });
     expect(cli.stderr.join('')).toContain('Uploaded avatars/users/me.png');
+  });
+
+  it('uploads without the size check when the storage limits cannot be read', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nulvless-upload-'));
+    await writeFile(join(cwd, 'big.bin'), 'more than ten bytes');
+    const cli = harness({ cwd });
+    cli.api.get.mockRejectedValueOnce(new ForbiddenError('You cannot read the storage of this project.'));
+    cli.api.post.mockResolvedValueOnce(signedLink('big.bin'));
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 201 }));
+
+    await cli.run('storage', 'upload', 'avatars', 'big.bin');
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(cli.stderr.join('')).toContain('Uploaded avatars/big.bin');
+  });
+
+  it('stops the upload on any other failure to read the limits', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nulvless-upload-'));
+    await writeFile(join(cwd, 'me.png'), 'pixels');
+    const cli = harness({ cwd });
+    cli.api.get.mockRejectedValueOnce(new CliError('Storage is not available.'));
+
+    await expect(cli.run('storage', 'upload', 'avatars', 'me.png')).rejects.toThrow('Storage is not available.');
+    expect(cli.api.post).not.toHaveBeenCalled();
   });
 
   it('refuses a file larger than one request takes', async () => {
