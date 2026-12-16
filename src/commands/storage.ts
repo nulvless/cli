@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import { stat } from 'node:fs/promises';
-import type { Command } from 'commander';
-import { resources, type StorageFilePage } from '../api/resources';
+import { Option, type Command } from 'commander';
+import { resources, type StorageBucketChanges, type StorageFilePage } from '../api/resources';
 import { formatBytes } from '../bytes';
 import type { ContextFactory } from '../context';
 import { CliError } from '../errors';
@@ -10,11 +10,23 @@ import { wholeNumber } from '../pagination';
 import { contentTypeOf, downloadFile, uploadFile } from '../storage-transfer';
 import { examples } from '../ui/help';
 import { pathExists } from '../workspace';
+import { registerStorageS3Commands } from './storage-s3';
+import { registerStorageTrashCommands } from './storage-trash';
 
 const DEFAULT_LINK_SECONDS = 3600;
 
 interface EnvironmentFlag {
   env: string;
+}
+
+interface BucketUpdateFlags extends EnvironmentFlag {
+  versioning?: 'enabled' | 'suspended';
+  maxFileSize?: number | false;
+  revisionLimit?: number | false;
+}
+
+interface RelocateFlags extends EnvironmentFlag {
+  overwrite?: boolean;
 }
 
 interface UploadFlags extends EnvironmentFlag {
@@ -33,6 +45,18 @@ const linkOf = (url: string | null) => {
 };
 
 const date = (value: string) => new Date(value).toLocaleString();
+
+const limitOf = (value: number | false | undefined) => (value === false ? null : value);
+
+function bucketChanges(options: BucketUpdateFlags): StorageBucketChanges {
+  const maxFileSize = limitOf(options.maxFileSize);
+  const revisionLimit = limitOf(options.revisionLimit);
+  return {
+    ...(options.versioning ? { versioning: options.versioning } : {}),
+    ...(maxFileSize === undefined ? {} : { max_file_size: maxFileSize }),
+    ...(revisionLimit === undefined ? {} : { revision_limit: revisionLimit }),
+  };
+}
 
 function listingRows(page: StorageFilePage) {
   return [
@@ -59,6 +83,8 @@ export function registerStorageCommands(program: Command, context: ContextFactor
         'nulvless storage upload avatars ./me.png --path users/42/me.png',
         'nulvless storage download avatars users/42/me.png -o me.png',
         'nulvless storage link avatars users/42/me.png --expires 600',
+        'nulvless storage trash list avatars',
+        'nulvless storage s3 credentials create --description backups',
       ]),
     );
 
@@ -162,6 +188,37 @@ export function registerStorageCommands(program: Command, context: ContextFactor
       output.success(`Deleted the bucket ${name}.`);
     });
 
+  buckets
+    .command('update')
+    .description('Change a bucket; anything not passed stays as it is')
+    .argument('<name>', 'bucket name')
+    .addOption(
+      new Option('--versioning <state>', 'enabled keeps revisions; suspended stops keeping new ones').choices([
+        'enabled',
+        'suspended',
+      ]),
+    )
+    .option('--max-file-size <bytes>', 'largest file the bucket takes', wholeNumber)
+    .option('--no-max-file-size', 'take files up to the largest the environment allows')
+    .option('--revision-limit <count>', 'revisions kept for each file', wholeNumber)
+    .option('--no-revision-limit', 'keep every revision')
+    .addOption(environmentOption())
+    .action(async (name: string, options: BucketUpdateFlags, command: Command) => {
+      const { api, scope, output } = await context(command.optsWithGlobals());
+
+      const body = bucketChanges(options);
+      if (!Object.keys(body).length) {
+        throw new CliError('Nothing to update.', {
+          hint: 'Pass at least one option, such as --versioning enabled. See `nulvless storage buckets update --help`.',
+        });
+      }
+
+      const target = await scope();
+      const bucket = await output.task(`Updating ${name}`, () => resources.updateBucket(api, target, options.env, name, body));
+      if (output.json) return output.data(bucket);
+      output.success(`Updated the bucket ${name} in ${environmentLabel(options.env)}.`);
+    });
+
   storage
     .command('files')
     .description('List one level of a bucket: files under the prefix and the next folders')
@@ -193,6 +250,21 @@ export function registerStorageCommands(program: Command, context: ContextFactor
         { message: prefix ? `Nothing in ${bucket} under ${prefix}.` : `${bucket} is empty.` },
       );
       if (page.next) output.note(`More files: pass --cursor ${page.next}`);
+    });
+
+  storage
+    .command('mkdir')
+    .description('Create an empty folder')
+    .argument('<bucket>', 'bucket name')
+    .argument('<path>', 'folder path, such as users/42/')
+    .addOption(environmentOption())
+    .action(async (bucket: string, path: string, options: EnvironmentFlag, command: Command) => {
+      const { api, scope, output } = await context(command.optsWithGlobals());
+
+      const target = await scope();
+      await output.task(`Creating ${bucket}/${path}`, () => resources.createFolder(api, target, options.env, bucket, path));
+      if (output.json) return output.data({ bucket, path });
+      output.success(`Created the folder ${bucket}/${path}.`);
     });
 
   storage
@@ -293,4 +365,74 @@ export function registerStorageCommands(program: Command, context: ContextFactor
       await output.task(`Deleting ${bucket}/${path}`, () => resources.deleteFile(api, target, options.env, bucket, path));
       output.success(`Deleted ${bucket}/${path}.`);
     });
+
+  for (const relocation of [
+    { name: 'move', description: 'Move a file to another path in the same bucket', doing: 'Moving', done: 'Moved', run: resources.moveFile },
+    { name: 'copy', description: 'Copy a file to another path in the same bucket', doing: 'Copying', done: 'Copied', run: resources.copyFile },
+  ]) {
+    storage
+      .command(relocation.name)
+      .description(relocation.description)
+      .argument('<bucket>', 'bucket name')
+      .argument('<from>', 'current path')
+      .argument('<to>', 'new path')
+      .option('--overwrite', 'replace a file already at the new path')
+      .addOption(environmentOption())
+      .action(async (bucket: string, from: string, to: string, options: RelocateFlags, command: Command) => {
+        const { api, scope, output } = await context(command.optsWithGlobals());
+
+        const target = await scope();
+        const file = await output.task(`${relocation.doing} ${bucket}/${from}`, () =>
+          relocation.run(api, target, options.env, bucket, { from, to, overwrite: Boolean(options.overwrite) }),
+        );
+        if (output.json) return output.data(file);
+        output.success(`${relocation.done} ${bucket}/${from} to ${to}.`);
+      });
+  }
+
+  storage
+    .command('revisions')
+    .description('List the revisions of a file, newest first; needs versioning on')
+    .argument('<bucket>', 'bucket name')
+    .argument('<path>', 'path in the bucket')
+    .addOption(environmentOption())
+    .action(async (bucket: string, path: string, options: EnvironmentFlag, command: Command) => {
+      const { api, scope, output } = await context(command.optsWithGlobals());
+
+      const target = await scope();
+      output.table(
+        await output.task(`Loading revisions of ${bucket}/${path}`, () =>
+          resources.revisions(api, target, options.env, bucket, path),
+        ),
+        [
+          { header: 'REVISION', value: (revision) => revision.id },
+          { header: 'CURRENT', value: (revision) => (revision.current ? 'yes' : '') },
+          { header: 'SIZE', value: (revision) => formatBytes(revision.size) },
+          { header: 'CREATED', value: (revision) => date(revision.created_at) },
+        ],
+        { message: `${bucket}/${path} has no revisions.`, hint: 'Revisions are kept only while versioning is on.' },
+      );
+    });
+
+  storage
+    .command('restore')
+    .description('Make an earlier revision the current one')
+    .argument('<bucket>', 'bucket name')
+    .argument('<path>', 'path in the bucket')
+    .argument('<revision-id>', 'revision from `storage revisions`')
+    .addOption(environmentOption())
+    .action(async (bucket: string, path: string, revisionId: string, options: EnvironmentFlag, command: Command) => {
+      const { api, scope, output, confirm } = await context(command.optsWithGlobals());
+
+      const target = await scope();
+      await confirm(`Make ${revisionId} the current revision of ${bucket}/${path}? (${environmentLabel(options.env)})`);
+      const file = await output.task(`Restoring ${bucket}/${path}`, () =>
+        resources.restoreRevision(api, target, options.env, bucket, { path, revision_id: revisionId }),
+      );
+      if (output.json) return output.data(file);
+      output.success(`Restored ${bucket}/${path} to ${revisionId}.`);
+    });
+
+  registerStorageTrashCommands(storage, context);
+  registerStorageS3Commands(storage, context);
 }

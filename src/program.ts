@@ -1,5 +1,7 @@
 import { Command } from 'commander';
 import pc from 'picocolors';
+import { registerProtectedApiCommands } from './commands/apis';
+import { registerAppCommands } from './commands/apps';
 import { registerAuthCommands } from './commands/auth';
 import { registerDeploymentCommands } from './commands/deployments';
 import { registerDocsCommand } from './commands/docs';
@@ -11,6 +13,7 @@ import { registerKeyCommands } from './commands/keys';
 import { registerOAuthCommands } from './commands/oauth';
 import { registerOrganizationCommands } from './commands/organizations';
 import { registerProjectCommands } from './commands/projects';
+import { registerRoleCommands } from './commands/roles';
 import { registerSecretCommands } from './commands/secrets';
 import { registerStatusCommands } from './commands/status';
 import { registerStorageCommands } from './commands/storage';
@@ -68,7 +71,10 @@ export function buildProgram(context: ContextFactory, version: string) {
   registerDeploymentCommands(program, context);
   registerKeyCommands(program, context);
   registerOAuthCommands(program, context);
+  registerProtectedApiCommands(program, context);
+  registerRoleCommands(program, context);
   registerProjectCommands(program, context);
+  registerAppCommands(program, context);
   registerOrganizationCommands(program, context);
   registerUserCommands(program, context);
   registerSecretCommands(program, context);

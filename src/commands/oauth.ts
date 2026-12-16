@@ -57,11 +57,35 @@ export function registerOAuthCommands(program: Command, context: ContextFactory)
     .addHelpText(
       'after',
       examples([
+        'nulvless oauth server',
         'nulvless oauth settings',
         'nulvless oauth clients create "Acme Analytics" --type confidential --redirect-uri https://acme.com/callback',
         'nulvless oauth clients rotate-secret <client-id>',
       ]),
     );
+
+  oauth
+    .command('server')
+    .description('Show the OAuth Server addresses apps sign in with (OpenID discovery)')
+    .addOption(environmentOption())
+    .action(async (options: EnvironmentFlag, command: Command) => {
+      const { api, scope, output } = await context(command.optsWithGlobals());
+
+      const target = await scope();
+      const discovery = await output.task(`Loading the OAuth Server of ${options.env}`, () =>
+        resources.oauthServer(api, target, options.env),
+      );
+      if (output.json) return output.data(discovery);
+
+      output.table(
+        Object.entries(discovery).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+        [
+          { header: 'FIELD', value: ([field]) => field },
+          { header: 'VALUE', value: ([, value]) => value },
+        ],
+        { message: `The OAuth Server of ${options.env} publishes no addresses.` },
+      );
+    });
 
   const settings = oauth
     .command('settings')

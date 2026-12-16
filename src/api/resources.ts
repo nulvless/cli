@@ -323,6 +323,106 @@ export interface WebhookDelivery {
   created_at: string;
 }
 
+export interface StorageBucketChanges {
+  versioning?: 'enabled' | 'suspended';
+  max_file_size?: number | null;
+  revision_limit?: number | null;
+}
+
+export interface StorageRevision {
+  id: string;
+  current: boolean;
+  size: number;
+  content_type: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface StorageDeletedFile {
+  id: string;
+  path: string;
+  size: number;
+  content_type: string;
+  last_revision_id: string;
+  deleted_by: string | null;
+  deleted_at: string;
+}
+
+export interface StorageDeletedPage {
+  files: StorageDeletedFile[];
+  next: string | null;
+}
+
+export interface StorageS3Connection {
+  endpoint: string | null;
+  region: string;
+  force_path_style: boolean;
+}
+
+export interface StorageS3Credential {
+  id: string;
+  access_key_id: string;
+  description: string | null;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface StorageS3CredentialWithSecret extends StorageS3Credential {
+  secret_access_key: string;
+}
+
+export interface Application {
+  code: string;
+  name: string;
+  tagline: string;
+  version: string;
+  official: boolean;
+  installed: boolean;
+}
+
+export interface RolePermission {
+  resource_server: string;
+  value: string;
+}
+
+export interface Role {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  context: string;
+  full_access: boolean;
+  scopes: RolePermission[];
+}
+
+export interface RoleChanges {
+  name?: string;
+  description?: string;
+  full_access?: boolean;
+  scopes?: RolePermission[];
+}
+
+export interface NewRole extends RoleChanges {
+  key: string;
+  name: string;
+  context: string;
+}
+
+export interface ProtectedApi {
+  id: string;
+  identifier: string;
+  name: string;
+  description: string | null;
+  created_at: string | null;
+}
+
+export interface ApiPermission {
+  id: string;
+  resource_server: string;
+  value: string;
+  description: string | null;
+}
+
 type CommonTemplates = Record<string, { key: string }[]>;
 
 export interface Scope {
@@ -376,6 +476,15 @@ const webhooksPath = (scope: Scope, environment: string) => `${environmentPath(s
 
 const webhookPath = (scope: Scope, environment: string, id: string) =>
   `${webhooksPath(scope, environment)}/${encodeURIComponent(id)}`;
+
+const protectedApisPath = (scope: Scope, environment: string) => `${environmentPath(scope, environment)}/resource-servers`;
+
+const protectedApiPath = (scope: Scope, environment: string, id: string) =>
+  `${protectedApisPath(scope, environment)}/${encodeURIComponent(id)}`;
+
+const rolesPath = (scope: Scope, environment: string) => `${environmentPath(scope, environment)}/roles`;
+
+const applicationsPath = (scope: Scope) => `/projects/${encodeURIComponent(scope.project)}/applications`;
 
 const functionPath = (scope: Scope, fn: string) =>
   `/projects/${encodeURIComponent(scope.project)}/functions/${encodeURIComponent(fn)}`;
@@ -701,6 +810,58 @@ export const resources = {
       body,
     }),
 
+  updateBucket: (api: Api, scope: Scope, environment: string, bucket: string, body: StorageBucketChanges) =>
+    api.patch<StorageBucket>(bucketPath(scope, environment, bucket), { organization: scope.organization, body }),
+
+  createFolder: (api: Api, scope: Scope, environment: string, bucket: string, path: string) =>
+    api.post(`${bucketPath(scope, environment, bucket)}/folders`, { organization: scope.organization, body: { path } }),
+
+  moveFile: (api: Api, scope: Scope, environment: string, bucket: string, body: { from: string; to: string; overwrite: boolean }) =>
+    api.post<StorageFile>(`${bucketPath(scope, environment, bucket)}/move`, { organization: scope.organization, body }),
+
+  copyFile: (api: Api, scope: Scope, environment: string, bucket: string, body: { from: string; to: string; overwrite: boolean }) =>
+    api.post<StorageFile>(`${bucketPath(scope, environment, bucket)}/copy`, { organization: scope.organization, body }),
+
+  revisions: (api: Api, scope: Scope, environment: string, bucket: string, path: string) =>
+    api.get<StorageRevision[]>(`${bucketPath(scope, environment, bucket)}/revisions`, {
+      organization: scope.organization,
+      query: { path },
+    }),
+
+  restoreRevision: (api: Api, scope: Scope, environment: string, bucket: string, body: { path: string; revision_id: string }) =>
+    api.post<StorageFile>(`${bucketPath(scope, environment, bucket)}/restore`, { organization: scope.organization, body }),
+
+  deletedFiles: (api: Api, scope: Scope, environment: string, bucket: string, query: Record<string, string>) =>
+    api.get<StorageDeletedPage>(`${bucketPath(scope, environment, bucket)}/deleted`, { organization: scope.organization, query }),
+
+  restoreDeletedFile: (api: Api, scope: Scope, environment: string, bucket: string, id: string, body: { revision_id?: string }) =>
+    api.post<StorageFile>(`${bucketPath(scope, environment, bucket)}/deleted/${encodeURIComponent(id)}/restore`, {
+      organization: scope.organization,
+      body,
+    }),
+
+  purgeDeletedFile: (api: Api, scope: Scope, environment: string, bucket: string, id: string) =>
+    api.delete(`${bucketPath(scope, environment, bucket)}/deleted/${encodeURIComponent(id)}`, {
+      organization: scope.organization,
+    }),
+
+  s3Connection: (api: Api, scope: Scope, environment: string) =>
+    api.get<StorageS3Connection>(`${storagePath(scope, environment)}/s3`, { organization: scope.organization }),
+
+  s3Credentials: (api: Api, scope: Scope, environment: string) =>
+    api.get<StorageS3Credential[]>(`${storagePath(scope, environment)}/s3/credentials`, { organization: scope.organization }),
+
+  createS3Credential: (api: Api, scope: Scope, environment: string, body: { description?: string }) =>
+    api.post<StorageS3CredentialWithSecret>(`${storagePath(scope, environment)}/s3/credentials`, {
+      organization: scope.organization,
+      body,
+    }),
+
+  revokeS3Credential: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.delete(`${storagePath(scope, environment)}/s3/credentials/${encodeURIComponent(id)}`, {
+      organization: scope.organization,
+    }),
+
   webhooks: (api: Api, scope: Scope, environment: string) =>
     api.get<Webhook[]>(webhooksPath(scope, environment), { organization: scope.organization }),
 
@@ -734,6 +895,58 @@ export const resources = {
 
   resendWebhookDelivery: (api: Api, scope: Scope, environment: string, deliveryId: string) =>
     api.post<WebhookDelivery>(`${webhooksPath(scope, environment)}/deliveries/${encodeURIComponent(deliveryId)}/resend`, {
+      organization: scope.organization,
+    }),
+
+  applications: (api: Api, scope: Scope) =>
+    api.get<Application[]>(applicationsPath(scope), { organization: scope.organization }),
+
+  installApplication: (api: Api, scope: Scope, code: string) =>
+    api.post<Project>(`${applicationsPath(scope)}/${encodeURIComponent(code)}/install`, { organization: scope.organization }),
+
+  roles: (api: Api, scope: Scope, environment: string) =>
+    api.get<Role[]>(rolesPath(scope, environment), { organization: scope.organization }),
+
+  createRole: (api: Api, scope: Scope, environment: string, body: NewRole) =>
+    api.post<Role>(rolesPath(scope, environment), { organization: scope.organization, body }),
+
+  updateRole: (api: Api, scope: Scope, environment: string, id: string, body: RoleChanges) =>
+    api.patch<Role>(`${rolesPath(scope, environment)}/${encodeURIComponent(id)}`, { organization: scope.organization, body }),
+
+  deleteRole: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.delete(`${rolesPath(scope, environment)}/${encodeURIComponent(id)}`, { organization: scope.organization }),
+
+  oauthServer: (api: Api, scope: Scope, environment: string) =>
+    api.get<Record<string, unknown>>(`${environmentPath(scope, environment)}/oauth/server`, {
+      organization: scope.organization,
+    }),
+
+  protectedApis: (api: Api, scope: Scope, environment: string) =>
+    api.get<ProtectedApi[]>(protectedApisPath(scope, environment), { organization: scope.organization }),
+
+  createProtectedApi: (api: Api, scope: Scope, environment: string, body: { identifier: string; name: string; description?: string }) =>
+    api.post<ProtectedApi>(protectedApisPath(scope, environment), { organization: scope.organization, body }),
+
+  updateProtectedApi: (api: Api, scope: Scope, environment: string, id: string, body: { name?: string; description?: string }) =>
+    api.patch<ProtectedApi>(protectedApiPath(scope, environment, id), { organization: scope.organization, body }),
+
+  deleteProtectedApi: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.delete(protectedApiPath(scope, environment, id), { organization: scope.organization }),
+
+  apiPermissions: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.get<ApiPermission[]>(`${protectedApiPath(scope, environment, id)}/scopes`, { organization: scope.organization }),
+
+  addApiPermission: (api: Api, scope: Scope, environment: string, id: string, body: { value: string; description?: string }) =>
+    api.post<ApiPermission>(`${protectedApiPath(scope, environment, id)}/scopes`, { organization: scope.organization, body }),
+
+  updateApiPermission: (api: Api, scope: Scope, environment: string, id: string, permission: string, body: { description: string }) =>
+    api.patch<ApiPermission>(`${protectedApiPath(scope, environment, id)}/scopes/${encodeURIComponent(permission)}`, {
+      organization: scope.organization,
+      body,
+    }),
+
+  removeApiPermission: (api: Api, scope: Scope, environment: string, id: string, permission: string) =>
+    api.delete(`${protectedApiPath(scope, environment, id)}/scopes/${encodeURIComponent(permission)}`, {
       organization: scope.organization,
     }),
 };
