@@ -26,7 +26,7 @@ export interface PageFlags {
 
 export const EVERY_PAGE: PageRequest = { page: 1, limit: MAX_PAGE_SIZE, sort: 'desc', all: true };
 
-function wholeNumber(value: string) {
+export function wholeNumber(value: string) {
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError('Use a whole number, 1 or more.');
   return number;

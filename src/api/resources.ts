@@ -248,6 +248,81 @@ export interface NewTemplate extends TemplateKey, TemplateDetails, TranslationBo
   language: string;
 }
 
+export interface StorageOverview {
+  status: 'active' | 'suspended';
+  usage: { buckets: number; files: number; used_bytes: number };
+  limits: {
+    max_file_size: number;
+    storage_bytes: number | null;
+    single_upload_max_size: number;
+    signed_url_max_ttl: number;
+  };
+}
+
+export interface StorageBucket {
+  id: string;
+  versioning: 'disabled' | 'enabled' | 'suspended';
+  max_file_size: number | null;
+  usage: { bytes: number; files: number };
+  created_at: string;
+}
+
+export interface StorageFile {
+  bucket: string;
+  path: string;
+  size: number;
+  content_type: string;
+  updated_at: string;
+}
+
+export interface StorageFilePage {
+  folders: { prefix: string; name: string }[];
+  files: StorageFile[];
+  next: string | null;
+}
+
+export interface StorageSignedUrl {
+  path: string;
+  token: string;
+  url: string | null;
+  expires_at: string;
+}
+
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  buckets: string[];
+  enabled: boolean;
+  disabled_reason: 'failures' | 'gone' | null;
+  consecutive_failures: number;
+  created_at: string;
+}
+
+export interface WebhookWithSecret extends Webhook {
+  secret: string;
+}
+
+export interface WebhookChanges {
+  name?: string;
+  url?: string;
+  events?: string[];
+  buckets?: string[];
+  enabled?: boolean;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  event_id: string;
+  event_type: string;
+  status: 'pending' | 'succeeded' | 'failed';
+  attempts: number;
+  next_attempt_at: string | null;
+  last_status_code: number | null;
+  created_at: string;
+}
+
 type CommonTemplates = Record<string, { key: string }[]>;
 
 export interface Scope {
@@ -291,6 +366,16 @@ const templatesPath = (scope: Scope, environment: string) =>
 
 const templatePath = (scope: Scope, environment: string, template: TemplateKey) =>
   `${templatesPath(scope, environment)}/${template.channel}/${encodeURIComponent(template.slug)}`;
+
+const storagePath = (scope: Scope, environment: string) => `${environmentPath(scope, environment)}/storage`;
+
+const bucketPath = (scope: Scope, environment: string, bucket: string) =>
+  `${storagePath(scope, environment)}/buckets/${encodeURIComponent(bucket)}`;
+
+const webhooksPath = (scope: Scope, environment: string) => `${environmentPath(scope, environment)}/webhooks`;
+
+const webhookPath = (scope: Scope, environment: string, id: string) =>
+  `${webhooksPath(scope, environment)}/${encodeURIComponent(id)}`;
 
 const functionPath = (scope: Scope, fn: string) =>
   `/projects/${encodeURIComponent(scope.project)}/functions/${encodeURIComponent(fn)}`;
@@ -578,6 +663,77 @@ export const resources = {
 
   unsetSecret: (api: Api, scope: Scope, fn: string, key: string) =>
     api.delete<{ removed: boolean }>(`${functionPath(scope, fn)}/secrets/${encodeURIComponent(key)}`, {
+      organization: scope.organization,
+    }),
+
+  storage: (api: Api, scope: Scope, environment: string) =>
+    api.get<StorageOverview>(storagePath(scope, environment), { organization: scope.organization }),
+
+  buckets: (api: Api, scope: Scope, environment: string) =>
+    api.get<StorageBucket[]>(`${storagePath(scope, environment)}/buckets`, { organization: scope.organization }),
+
+  createBucket: (api: Api, scope: Scope, environment: string, body: { id: string; versioning?: string }) =>
+    api.post<StorageBucket>(`${storagePath(scope, environment)}/buckets`, { organization: scope.organization, body }),
+
+  deleteBucket: (api: Api, scope: Scope, environment: string, bucket: string) =>
+    api.delete(bucketPath(scope, environment, bucket), { organization: scope.organization }),
+
+  emptyBucket: (api: Api, scope: Scope, environment: string, bucket: string) =>
+    api.post<{ deleted_files: number }>(`${bucketPath(scope, environment, bucket)}/empty`, {
+      organization: scope.organization,
+    }),
+
+  files: (api: Api, scope: Scope, environment: string, bucket: string, query: Record<string, string>) =>
+    api.get<StorageFilePage>(`${bucketPath(scope, environment, bucket)}/files`, { organization: scope.organization, query }),
+
+  deleteFile: (api: Api, scope: Scope, environment: string, bucket: string, path: string) =>
+    api.delete(`${bucketPath(scope, environment, bucket)}/file`, { organization: scope.organization, query: { path } }),
+
+  signDownload: (api: Api, scope: Scope, environment: string, bucket: string, body: { path: string; expires_in: number }) =>
+    api.post<StorageSignedUrl>(`${bucketPath(scope, environment, bucket)}/signed-urls`, {
+      organization: scope.organization,
+      body,
+    }),
+
+  signUpload: (api: Api, scope: Scope, environment: string, bucket: string, body: { path: string; overwrite: boolean }) =>
+    api.post<StorageSignedUrl>(`${bucketPath(scope, environment, bucket)}/signed-upload-urls`, {
+      organization: scope.organization,
+      body,
+    }),
+
+  webhooks: (api: Api, scope: Scope, environment: string) =>
+    api.get<Webhook[]>(webhooksPath(scope, environment), { organization: scope.organization }),
+
+  webhookEvents: (api: Api, scope: Scope, environment: string) =>
+    api.get<{ events: string[] }>(`${webhooksPath(scope, environment)}/events`, { organization: scope.organization }),
+
+  webhook: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.get<Webhook>(webhookPath(scope, environment, id), { organization: scope.organization }),
+
+  createWebhook: (
+    api: Api,
+    scope: Scope,
+    environment: string,
+    body: { name: string; url: string; events: string[]; buckets?: string[] },
+  ) => api.post<WebhookWithSecret>(webhooksPath(scope, environment), { organization: scope.organization, body }),
+
+  updateWebhook: (api: Api, scope: Scope, environment: string, id: string, body: WebhookChanges) =>
+    api.patch<Webhook>(webhookPath(scope, environment, id), { organization: scope.organization, body }),
+
+  deleteWebhook: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.delete(webhookPath(scope, environment, id), { organization: scope.organization }),
+
+  rotateWebhookSecret: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.post<WebhookWithSecret>(`${webhookPath(scope, environment, id)}/secret`, { organization: scope.organization }),
+
+  testWebhook: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.post<WebhookDelivery>(`${webhookPath(scope, environment, id)}/test`, { organization: scope.organization }),
+
+  webhookDeliveries: (api: Api, scope: Scope, environment: string, id: string) =>
+    api.get<WebhookDelivery[]>(`${webhookPath(scope, environment, id)}/deliveries`, { organization: scope.organization }),
+
+  resendWebhookDelivery: (api: Api, scope: Scope, environment: string, deliveryId: string) =>
+    api.post<WebhookDelivery>(`${webhooksPath(scope, environment)}/deliveries/${encodeURIComponent(deliveryId)}/resend`, {
       organization: scope.organization,
     }),
 };

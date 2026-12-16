@@ -229,6 +229,19 @@ nulvless users get | create | delete | ban | unban | sign-out
 nulvless users sessions | factors <id>
 nulvless users remove-factor <id> <factor-id>
 
+nulvless storage usage                          what the storage of an environment holds
+nulvless storage buckets list | create | empty | delete
+nulvless storage files <bucket> [prefix]        one level of a bucket, with its folders
+nulvless storage upload <bucket> <file>         upload a file in one request
+nulvless storage download <bucket> <path> [-o]  save a file to disk
+nulvless storage link <bucket> <path>           signed link that needs no key
+nulvless storage delete <bucket> <path>         delete a file
+
+nulvless webhooks events                        events the project sends
+nulvless webhooks list | get | create | update | delete
+nulvless webhooks rotate-secret | test | deliveries <id>
+nulvless webhooks resend <delivery-id>          send a delivery again
+
 nulvless oauth settings [update]                OAuth Server settings
 nulvless oauth clients list | get | create | update | delete | rotate-secret
 
@@ -303,6 +316,11 @@ Results go to stdout. Progress, confirmations and errors go to stderr, so
 | `130` | Interrupted with Ctrl+C |
 
 ## Roadmap
+
+- **Uploads larger than one request.** `nulvless storage upload` sends the
+  file in a single request, up to the size the storage of the environment takes
+  that way. Larger files go up from the console, which sends them in parts and
+  resumes where it stopped. The CLI would do the same with tus.
 
 - **Device Flow sign-in ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)).**
   Today `nulvless login` uses the authorization code flow with PKCE and a

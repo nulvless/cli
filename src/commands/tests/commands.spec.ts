@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { stripVTControlCharacters as plain } from 'node:util';
 import type { Api } from '../../api/http';
 import { confirmAction, type Context, type GlobalFlags } from '../../context';
@@ -22,7 +25,11 @@ function tokenWith(claims: Record<string, unknown>) {
 
 const store = { location: 'memory', read: jest.fn(), write: jest.fn(), clear: jest.fn(async () => undefined) };
 
-function harness({ interactive = false, routes = {} }: { interactive?: boolean; routes?: Record<string, unknown> } = {}): Harness {
+function harness({
+  interactive = false,
+  routes = {},
+  cwd = process.cwd(),
+}: { interactive?: boolean; routes?: Record<string, unknown>; cwd?: string } = {}): Harness {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const api = {
@@ -43,6 +50,7 @@ function harness({ interactive = false, routes = {} }: { interactive?: boolean; 
   const context = async (flags: GlobalFlags): Promise<Context> =>
     ({
       env: {},
+      cwd,
       api,
       prompter,
       output: createOutput(Boolean(flags.json), {
@@ -1288,5 +1296,237 @@ describe('feedback', () => {
     await cli.run('feedback', 'ok');
 
     expect(cli.api.post).toHaveBeenCalledWith('/organizations/feedback', { body: { feedback: 'ok', path: 'cli/0.0.0' } });
+  });
+});
+
+const storagePath = '/projects/shop/main/storage';
+const storageOverview = {
+  status: 'active',
+  usage: { buckets: 1, files: 3, used_bytes: 2048 },
+  limits: { max_file_size: 52428800, storage_bytes: null, single_upload_max_size: 10, signed_url_max_ttl: 604800 },
+};
+const signedLink = (path: string) => ({
+  path,
+  token: 'tok',
+  url: `https://acme.nulvless.co/storage/buckets/avatars/sign/${path}?token=tok`,
+  expires_at: '2026-12-15T12:00:00.000Z',
+});
+
+describe('storage', () => {
+  let fetchSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    fetchSpy = jest.spyOn(globalThis, 'fetch');
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  it('lists the buckets of an environment', async () => {
+    const cli = harness({
+      routes: {
+        [`${storagePath}/buckets`]: [
+          { id: 'avatars', versioning: 'enabled', max_file_size: null, usage: { bytes: 2048, files: 3 }, created_at: '2026-12-01T00:00:00Z' },
+        ],
+      },
+    });
+
+    await cli.run('storage', 'buckets', 'list');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('avatars');
+    expect(printed).toContain('2.0 KB');
+    expect(printed).toContain('enabled');
+  });
+
+  it('lists one level of a bucket under a prefix', async () => {
+    const cli = harness({
+      routes: {
+        [`${storagePath}/buckets/avatars/files`]: {
+          folders: [{ prefix: 'users/42/', name: '42' }],
+          files: [{ bucket: 'avatars', path: 'users/me.png', size: 10, content_type: 'image/png', updated_at: '2026-12-01T00:00:00Z' }],
+          next: 'c2',
+        },
+      },
+    });
+
+    await cli.run('storage', 'files', 'avatars', 'users/');
+
+    expect(cli.api.get).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/files`, {
+      organization: 'acme',
+      query: { folders: 'true', prefix: 'users/' },
+    });
+    expect(cli.stdout.join('')).toContain('users/42/');
+    expect(cli.stderr.join('')).toContain('--cursor c2');
+  });
+
+  it('uploads a file through a signed link with its media type', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nulvless-upload-'));
+    await writeFile(join(cwd, 'me.png'), 'pixels');
+    const cli = harness({ cwd, routes: { [storagePath]: storageOverview } });
+    cli.api.post.mockResolvedValueOnce(signedLink('users/me.png'));
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 201 }));
+
+    await cli.run('storage', 'upload', 'avatars', 'me.png', '--path', 'users/me.png');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/signed-upload-urls`, {
+      organization: 'acme',
+      body: { path: 'users/me.png', overwrite: false },
+    });
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(signedLink('users/me.png').url);
+    expect(init).toMatchObject({ method: 'PUT', headers: { 'content-type': 'image/png' } });
+    expect(cli.stderr.join('')).toContain('Uploaded avatars/users/me.png');
+  });
+
+  it('refuses a file larger than one request takes', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nulvless-upload-'));
+    await writeFile(join(cwd, 'big.bin'), 'more than ten bytes');
+    const cli = harness({ cwd, routes: { [storagePath]: storageOverview } });
+
+    await expect(cli.run('storage', 'upload', 'avatars', 'big.bin')).rejects.toMatchObject({
+      message: 'big.bin is larger than 10 B.',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('downloads a file to disk', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'nulvless-download-'));
+    const cli = harness({ cwd });
+    cli.api.post.mockResolvedValueOnce(signedLink('users/me.png'));
+    fetchSpy.mockResolvedValueOnce(new Response('pixels'));
+
+    await cli.run('storage', 'download', 'avatars', 'users/me.png');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/signed-urls`, {
+      organization: 'acme',
+      body: { path: 'users/me.png', expires_in: 3600 },
+    });
+    expect(await readFile(join(cwd, 'me.png'), 'utf8')).toBe('pixels');
+  });
+
+  it('prints a signed link', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce(signedLink('users/me.png'));
+
+    await cli.run('storage', 'link', 'avatars', 'users/me.png', '--expires', '600');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/signed-urls`, {
+      organization: 'acme',
+      body: { path: 'users/me.png', expires_in: 600 },
+    });
+    expect(cli.stdout.join('')).toContain(signedLink('users/me.png').url);
+  });
+
+  it('explains when the environment has no address for links', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ ...signedLink('users/me.png'), url: null });
+
+    await expect(cli.run('storage', 'link', 'avatars', 'users/me.png')).rejects.toMatchObject({
+      message: 'This environment has no public address for signed links yet.',
+    });
+  });
+
+  it('asks before emptying a bucket and names the environment', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ deleted_files: 3 });
+
+    await expect(cli.run('storage', 'buckets', 'empty', 'avatars')).rejects.toMatchObject({
+      message: 'Delete every file of avatars? (production (main))',
+    });
+  });
+});
+
+const webhooksPath = '/projects/shop/main/webhooks';
+const webhook = {
+  id: 'wh_1',
+  name: 'Orders',
+  url: 'https://example.com/hooks',
+  events: ['auth.user.created'],
+  buckets: [],
+  enabled: true,
+  disabled_reason: null,
+  consecutive_failures: 0,
+  created_at: '2026-12-01T00:00:00Z',
+};
+
+describe('webhooks', () => {
+  it('lists the endpoints with why one stopped', async () => {
+    const cli = harness({
+      routes: { [webhooksPath]: [webhook, { ...webhook, id: 'wh_2', enabled: false, disabled_reason: 'gone' }] },
+    });
+
+    await cli.run('webhooks', 'list');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('wh_1');
+    expect(printed).toContain('disabled: answered 410');
+  });
+
+  it('creates an endpoint with repeated events and buckets and shows the secret once', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ ...webhook, secret: 'whsec_abc' });
+
+    await cli.run(
+      'webhooks', 'create',
+      '--name', 'Uploads',
+      '--url', 'https://example.com/files',
+      '--event', 'storage.file.*',
+      '--event', 'auth.user.deleted',
+      '--bucket', 'avatars',
+    );
+
+    expect(cli.api.post).toHaveBeenCalledWith(webhooksPath, {
+      organization: 'acme',
+      body: {
+        name: 'Uploads',
+        url: 'https://example.com/files',
+        events: ['storage.file.*', 'auth.user.deleted'],
+        buckets: ['avatars'],
+      },
+    });
+    expect(cli.stdout.join('')).toContain('whsec_abc');
+    expect(cli.stderr.join('')).toContain('It is not shown again.');
+  });
+
+  it('needs a name, a URL and an event', async () => {
+    const cli = harness();
+
+    await expect(cli.run('webhooks', 'create', '--name', 'Orders')).rejects.toMatchObject({
+      message: 'An endpoint needs a name, a URL and at least one event.',
+    });
+    expect(cli.api.post).not.toHaveBeenCalled();
+  });
+
+  it('sends only the changes given', async () => {
+    const cli = harness();
+    cli.api.patch.mockResolvedValueOnce(webhook);
+
+    await cli.run('webhooks', 'update', 'wh_1', '--enable', '--url', 'https://example.com/v2');
+
+    expect(cli.api.patch).toHaveBeenCalledWith(`${webhooksPath}/wh_1`, {
+      organization: 'acme',
+      body: { url: 'https://example.com/v2', enabled: true },
+    });
+  });
+
+  it('refuses to enable and disable at once', async () => {
+    const cli = harness();
+
+    await expect(cli.run('webhooks', 'update', 'wh_1', '--enable', '--disable')).rejects.toMatchObject({
+      message: 'Choose --enable or --disable, not both.',
+    });
+  });
+
+  it('resends a delivery', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ id: 'dl_2' });
+
+    await cli.run('webhooks', 'resend', 'dl_1', '--env', 'staging');
+
+    expect(cli.api.post).toHaveBeenCalledWith('/projects/shop/staging/webhooks/deliveries/dl_1/resend', {
+      organization: 'acme',
+    });
   });
 });
