@@ -230,18 +230,26 @@ nulvless users sessions | factors <id>
 nulvless users remove-factor <id> <factor-id>
 
 nulvless storage usage                          what the storage of an environment holds
-nulvless storage buckets list | create | empty | delete
+nulvless storage buckets list | create | update | empty | delete
 nulvless storage files <bucket> [prefix]        one level of a bucket, with its folders
 nulvless storage upload <bucket> <file>         upload a file in one request
 nulvless storage download <bucket> <path> [-o]  save a file to disk
 nulvless storage link <bucket> <path>           signed link that needs no key
-nulvless storage delete <bucket> <path>         delete a file
+nulvless storage mkdir | move | copy | delete   organize the files of a bucket
+nulvless storage revisions | restore            earlier revisions of a file
+nulvless storage trash list | restore | purge   files deleted while versioning was on
+nulvless storage s3 [credentials ...]           S3 address and keys for S3 tools
 
 nulvless webhooks events                        events the project sends
 nulvless webhooks list | get | create | update | delete
 nulvless webhooks rotate-secret | test | deliveries <id>
 nulvless webhooks resend <delivery-id>          send a delivery again
 
+nulvless apps list | install <app>              marketplace apps of a project
+nulvless roles list | get | create | update | delete
+nulvless apis list | create | update | delete   APIs your project protects
+nulvless apis permissions list | add | update | remove
+nulvless oauth server                           OAuth Server addresses (OpenID discovery)
 nulvless oauth settings [update]                OAuth Server settings
 nulvless oauth clients list | get | create | update | delete | rotate-secret
 

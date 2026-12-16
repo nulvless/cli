@@ -1,5 +1,6 @@
 import type { Platform } from '../../platform';
-import { permissionsMissingFrom } from '../platform-permissions';
+import { ForbiddenError, OutdatedSignInError } from '../../errors';
+import { forbiddenExplainer, permissionsMissingFrom } from '../platform-permissions';
 
 const platform = { apiUrl: 'https://api.example.com' } as Platform;
 
@@ -25,5 +26,40 @@ describe('permissionsMissingFrom', () => {
     const token = tokenWith('openid functions:write environments:merge communications:read');
 
     await expect(permissionsMissingFrom(token, platform, catalog)).resolves.toEqual([]);
+  });
+});
+
+describe('forbiddenExplainer', () => {
+  const refused = new ForbiddenError('Only owners can do this.');
+
+  it('asks to sign in again when the sign-in lacks permissions added since', async () => {
+    const explain = forbiddenExplainer(async () => tokenWith('openid functions:write'), platform, catalog);
+
+    const explained = await explain(refused);
+
+    expect(explained).toBeInstanceOf(OutdatedSignInError);
+    expect(explained).toMatchObject({
+      message: 'Your sign-in was made before Nulvless added environments:merge, communications:read.',
+      hint: 'Run `nulvless login` to sign in again with every permission your role holds.',
+    });
+  });
+
+  it('keeps the refusal when the sign-in already holds every permission', async () => {
+    const explain = forbiddenExplainer(
+      async () => tokenWith('openid functions:write environments:merge communications:read'),
+      platform,
+      catalog,
+    );
+
+    await expect(explain(refused)).resolves.toBe(refused);
+  });
+
+  it('keeps the refusal when the catalog cannot be read', async () => {
+    const unreachable = jest.fn(async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    const explain = forbiddenExplainer(async () => tokenWith('openid'), platform, unreachable);
+
+    await expect(explain(refused)).resolves.toBe(refused);
   });
 });

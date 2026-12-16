@@ -1530,3 +1530,695 @@ describe('webhooks', () => {
     });
   });
 });
+
+describe('apps', () => {
+  const appsPath = '/projects/shop/applications';
+  const catalog = [
+    { code: 'storage', name: 'Storage', tagline: 'Files', version: '1.0.0', official: true, installed: true },
+    { code: 'webhooks', name: 'Webhooks', tagline: 'Events', version: '1.0.0', official: true, installed: false },
+  ];
+
+  it('lists the apps and which are installed', async () => {
+    const cli = harness({ routes: { [appsPath]: catalog } });
+
+    await cli.run('apps', 'list');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('webhooks');
+    expect(printed).toMatch(/storage\s+Storage\s+yes/);
+  });
+
+  it('installs an app after confirming', async () => {
+    const cli = harness({ interactive: true, routes: { [appsPath]: catalog } });
+
+    await cli.run('apps', 'install', 'webhooks');
+
+    expect(cli.prompter.confirm).toHaveBeenCalledWith('Install Webhooks in every environment of shop?');
+    expect(cli.api.post).toHaveBeenCalledWith(`${appsPath}/webhooks/install`, { organization: 'acme' });
+  });
+
+  it('does nothing for an app already installed', async () => {
+    const cli = harness({ routes: { [appsPath]: catalog } });
+
+    await cli.run('apps', 'install', 'storage');
+
+    expect(cli.api.post).not.toHaveBeenCalled();
+    expect(cli.stderr.join('')).toContain('Storage is already installed in shop.');
+  });
+
+  it('names the command that lists the apps for an unknown one', async () => {
+    const cli = harness({ routes: { [appsPath]: catalog } });
+
+    await expect(cli.run('apps', 'install', 'chat')).rejects.toMatchObject({
+      message: 'There is no app called chat.',
+      hint: 'See the apps you can install with `nulvless apps list`.',
+    });
+  });
+});
+
+describe('storage extras', () => {
+  it('sends only the bucket settings given', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'buckets', 'update', 'avatars', '--versioning', 'enabled', '--no-max-file-size');
+
+    expect(cli.api.patch).toHaveBeenCalledWith(`${storagePath}/buckets/avatars`, {
+      organization: 'acme',
+      body: { versioning: 'enabled', max_file_size: null },
+    });
+  });
+
+  it('refuses a bucket update with nothing to change', async () => {
+    const cli = harness();
+
+    await expect(cli.run('storage', 'buckets', 'update', 'avatars')).rejects.toMatchObject({ message: 'Nothing to update.' });
+    expect(cli.api.patch).not.toHaveBeenCalled();
+  });
+
+  it('moves a file without overwriting by default', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ bucket: 'avatars', path: 'b.png' });
+
+    await cli.run('storage', 'move', 'avatars', 'a.png', 'b.png');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/move`, {
+      organization: 'acme',
+      body: { from: 'a.png', to: 'b.png', overwrite: false },
+    });
+    expect(cli.stderr.join('')).toContain('Moved avatars/a.png to b.png.');
+  });
+
+  it('lists the trash of a bucket from a cursor', async () => {
+    const cli = harness({
+      routes: {
+        [`${storagePath}/buckets/avatars/deleted`]: {
+          files: [
+            {
+              id: 'del_1',
+              path: 'users/me.png',
+              size: 10,
+              content_type: 'image/png',
+              last_revision_id: 'rev_1',
+              deleted_by: null,
+              deleted_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+          next: 'c3',
+        },
+      },
+    });
+
+    await cli.run('storage', 'trash', 'list', 'avatars', '--cursor', 'c2');
+
+    expect(cli.api.get).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/deleted`, {
+      organization: 'acme',
+      query: { before: 'c2' },
+    });
+    expect(cli.stdout.join('')).toContain('del_1');
+    expect(cli.stderr.join('')).toContain('--cursor c3');
+  });
+
+  it('restores a chosen revision of a deleted file', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ bucket: 'avatars', path: 'users/me.png' });
+
+    await cli.run('storage', 'trash', 'restore', 'avatars', 'del_1', '--revision', 'rev_1');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/deleted/del_1/restore`, {
+      organization: 'acme',
+      body: { revision_id: 'rev_1' },
+    });
+    expect(cli.stderr.join('')).toContain('Restored avatars/users/me.png.');
+  });
+
+  it('asks before removing a deleted file for good', async () => {
+    const cli = harness();
+
+    await expect(cli.run('storage', 'trash', 'purge', 'avatars', 'del_1')).rejects.toMatchObject({
+      message: 'Remove del_1 from avatars for good? It cannot be brought back. (production (main))',
+    });
+    expect(cli.api.delete).not.toHaveBeenCalled();
+  });
+
+  it('shows the secret of a new S3 key once', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ id: 's3_1', access_key_id: 'AKIA1', secret_access_key: 'shh', description: 'backups' });
+
+    await cli.run('storage', 's3', 'credentials', 'create', '--description', 'backups');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/s3/credentials`, {
+      organization: 'acme',
+      body: { description: 'backups' },
+    });
+    expect(cli.stdout.join('')).toContain('shh');
+    expect(cli.stderr.join('')).toContain('it is not shown again');
+  });
+});
+
+describe('roles', () => {
+  const rolesPath = '/projects/shop/main/roles';
+  const admin = { id: 'rol_1', key: 'admin', name: 'Admin', description: null, context: 'org', full_access: true, scopes: [] };
+
+  it('creates a role with permissions of an API', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ ...admin, key: 'viewer', full_access: false, scopes: [{}] });
+
+    await cli.run(
+      'roles', 'create', 'viewer',
+      '--name', 'Viewer',
+      '--context', 'org',
+      '--permission', 'project:read@https://api.acme.com',
+    );
+
+    expect(cli.api.post).toHaveBeenCalledWith(rolesPath, {
+      organization: 'acme',
+      body: {
+        key: 'viewer',
+        name: 'Viewer',
+        context: 'org',
+        full_access: false,
+        scopes: [{ value: 'project:read', resource_server: 'https://api.acme.com' }],
+      },
+    });
+    expect(cli.stderr.join('')).toContain('with 1 permission(s)');
+  });
+
+  it('needs a name and a resource', async () => {
+    const cli = harness();
+
+    await expect(cli.run('roles', 'create', 'viewer', '--name', 'Viewer')).rejects.toMatchObject({
+      message: 'A role needs a name and the resource it applies to.',
+    });
+  });
+
+  it('explains how to write a permission', async () => {
+    const cli = harness();
+
+    await expect(
+      cli.run('roles', 'create', 'viewer', '--name', 'Viewer', '--context', 'org', '--permission', 'project:read'),
+    ).rejects.toMatchObject({ message: 'project:read is not a permission of an API.' });
+  });
+
+  it('refuses full access together with permissions', async () => {
+    const cli = harness();
+
+    await expect(
+      cli.run('roles', 'update', 'admin', '--full-access', '--permission', 'project:read@https://api.acme.com'),
+    ).rejects.toMatchObject({ message: 'Choose --full-access or --permission, not both.' });
+  });
+
+  it('finds a role by its key to update it', async () => {
+    const cli = harness({ routes: { [rolesPath]: [admin] } });
+    cli.api.patch.mockResolvedValueOnce(admin);
+
+    await cli.run('roles', 'update', 'admin', '--description', 'Everything');
+
+    expect(cli.api.patch).toHaveBeenCalledWith(`${rolesPath}/rol_1`, {
+      organization: 'acme',
+      body: { description: 'Everything' },
+    });
+  });
+});
+
+describe('apis', () => {
+  const apisPath = '/projects/shop/main/resource-servers';
+  const acme = { id: 'rs_1', identifier: 'https://api.acme.com', name: 'Acme API', description: null, created_at: null };
+
+  it('registers an API', async () => {
+    const cli = harness();
+
+    await cli.run('apis', 'create', 'https://api.acme.com', '--name', 'Acme API');
+
+    expect(cli.api.post).toHaveBeenCalledWith(apisPath, {
+      organization: 'acme',
+      body: { identifier: 'https://api.acme.com', name: 'Acme API' },
+    });
+  });
+
+  it('adds a permission to an API found by its identifier', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme] } });
+
+    await cli.run('apis', 'permissions', 'add', 'https://api.acme.com', 'project:read', '--description', 'Read projects');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${apisPath}/rs_1/scopes`, {
+      organization: 'acme',
+      body: { value: 'project:read', description: 'Read projects' },
+    });
+  });
+
+  it('removes a permission found by its value', async () => {
+    const cli = harness({
+      routes: {
+        [apisPath]: [acme],
+        [`${apisPath}/rs_1/scopes`]: [{ id: 'sc_1', resource_server: acme.identifier, value: 'project:read', description: null }],
+      },
+    });
+
+    await cli.run('apis', 'permissions', 'remove', 'https://api.acme.com', 'project:read', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${apisPath}/rs_1/scopes/sc_1`, { organization: 'acme' });
+  });
+
+  it('names the command that lists the APIs for an unknown one', async () => {
+    const cli = harness({ routes: { [apisPath]: [] } });
+
+    await expect(cli.run('apis', 'permissions', 'list', 'https://nope.dev')).rejects.toMatchObject({
+      message: 'There is no API https://nope.dev in main.',
+    });
+  });
+});
+
+describe('oauth server', () => {
+  it('prints the addresses the OAuth Server publishes', async () => {
+    const cli = harness({
+      routes: {
+        '/projects/shop/main/oauth/server': {
+          issuer: 'https://acme.nulvless.co/auth',
+          token_endpoint: 'https://acme.nulvless.co/auth/oauth/token',
+          scopes_supported: ['openid'],
+        },
+      },
+    });
+
+    await cli.run('oauth', 'server');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('https://acme.nulvless.co/auth/oauth/token');
+    expect(printed).not.toContain('scopes_supported');
+  });
+});
+
+describe('storage files', () => {
+  it('shows the usage against the plan', async () => {
+    const cli = harness({ routes: { [storagePath]: { ...storageOverview, limits: { ...storageOverview.limits, storage_bytes: 1048576 } } } });
+
+    await cli.run('storage', 'usage');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('Files         3');
+    expect(printed).toContain('2.0 KB of 1.0 MB');
+  });
+
+  it('creates a folder', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'mkdir', 'avatars', 'users/42/');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/folders`, {
+      organization: 'acme',
+      body: { path: 'users/42/' },
+    });
+  });
+
+  it('copies a file over an existing one when asked', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ bucket: 'avatars', path: 'b.png' });
+
+    await cli.run('storage', 'copy', 'avatars', 'a.png', 'b.png', '--overwrite');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/copy`, {
+      organization: 'acme',
+      body: { from: 'a.png', to: 'b.png', overwrite: true },
+    });
+    expect(cli.stderr.join('')).toContain('Copied avatars/a.png to b.png.');
+  });
+
+  it('lists the revisions of a file and marks the current one', async () => {
+    const cli = harness({
+      routes: {
+        [`${storagePath}/buckets/avatars/revisions`]: [
+          { id: 'rev_2', current: true, size: 20, content_type: 'image/png', created_by: null, created_at: '2026-12-02T00:00:00Z' },
+          { id: 'rev_1', current: false, size: 10, content_type: 'image/png', created_by: null, created_at: '2026-12-01T00:00:00Z' },
+        ],
+      },
+    });
+
+    await cli.run('storage', 'revisions', 'avatars', 'me.png');
+
+    expect(cli.api.get).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/revisions`, {
+      organization: 'acme',
+      query: { path: 'me.png' },
+    });
+    expect(cli.stdout.join('')).toMatch(/rev_2\s+yes/);
+  });
+
+  it('restores a revision after confirming', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ bucket: 'avatars', path: 'me.png' });
+
+    await cli.run('storage', 'restore', 'avatars', 'me.png', 'rev_1', '--yes');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/restore`, {
+      organization: 'acme',
+      body: { path: 'me.png', revision_id: 'rev_1' },
+    });
+  });
+
+  it('asks before restoring a revision', async () => {
+    const cli = harness();
+
+    await expect(cli.run('storage', 'restore', 'avatars', 'me.png', 'rev_1')).rejects.toMatchObject({
+      message: 'Make rev_1 the current revision of avatars/me.png? (production (main))',
+    });
+    expect(cli.api.post).not.toHaveBeenCalled();
+  });
+
+  it('deletes a file by its path', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'delete', 'avatars', 'users/me.png', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/file`, {
+      organization: 'acme',
+      query: { path: 'users/me.png' },
+    });
+  });
+
+  it('deletes a bucket after confirming', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'buckets', 'delete', 'avatars', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${storagePath}/buckets/avatars`, { organization: 'acme' });
+  });
+});
+
+describe('storage s3', () => {
+  it('shows the address S3 tools use', async () => {
+    const cli = harness({
+      routes: { [`${storagePath}/s3`]: { endpoint: 'https://acme.nulvless.co/storage/s3', region: 'auto', force_path_style: true } },
+    });
+
+    await cli.run('storage', 's3');
+
+    const printed = cli.stdout.join('');
+    expect(printed).toContain('https://acme.nulvless.co/storage/s3');
+    expect(printed).toContain('Path style  yes');
+  });
+
+  it('lists the keys and when each was last used', async () => {
+    const cli = harness({
+      routes: {
+        [`${storagePath}/s3/credentials`]: [
+          { id: 's3_1', access_key_id: 'AKIA1', description: 'backups', created_at: '2026-12-01T00:00:00Z', last_used_at: null },
+        ],
+      },
+    });
+
+    await cli.run('storage', 's3', 'credentials', 'list');
+
+    expect(cli.stdout.join('')).toMatch(/s3_1\s+AKIA1\s+backups\s+never/);
+  });
+
+  it('revokes a key after confirming', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 's3', 'credentials', 'revoke', 's3_1', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${storagePath}/s3/credentials/s3_1`, { organization: 'acme' });
+  });
+});
+
+describe('webhooks endpoints', () => {
+  it('lists the events the project sends', async () => {
+    const cli = harness({ routes: { [`${webhooksPath}/events`]: { events: ['auth.user.created', 'storage.file.created'] } } });
+
+    await cli.run('webhooks', 'events');
+
+    expect(cli.stdout.join('')).toBe('auth.user.created\nstorage.file.created\n');
+  });
+
+  it('shows one endpoint as JSON', async () => {
+    const cli = harness({ routes: { [`${webhooksPath}/wh_1`]: webhook } });
+
+    await cli.run('webhooks', 'get', 'wh_1');
+
+    expect(JSON.parse(cli.stdout.join(''))).toEqual(webhook);
+  });
+
+  it('asks before removing an endpoint', async () => {
+    const cli = harness();
+
+    await expect(cli.run('webhooks', 'delete', 'wh_1')).rejects.toMatchObject({
+      message: 'Remove the webhook wh_1? (production (main))',
+    });
+    expect(cli.api.delete).not.toHaveBeenCalled();
+  });
+
+  it('removes an endpoint', async () => {
+    const cli = harness();
+
+    await cli.run('webhooks', 'delete', 'wh_1', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${webhooksPath}/wh_1`, { organization: 'acme' });
+  });
+
+  it('prints the new secret after rotating it', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ ...webhook, secret: 'whsec_new' });
+
+    await cli.run('webhooks', 'rotate-secret', 'wh_1', '--yes');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${webhooksPath}/wh_1/secret`, { organization: 'acme' });
+    expect(cli.stdout.join('')).toContain('whsec_new');
+  });
+
+  it('sends a test event and says how to follow it', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ id: 'dl_9' });
+
+    await cli.run('webhooks', 'test', 'wh_1');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${webhooksPath}/wh_1/test`, { organization: 'acme' });
+    expect(cli.stderr.join('')).toContain('nulvless webhooks deliveries wh_1');
+  });
+
+  it('lists the deliveries of an endpoint', async () => {
+    const cli = harness({
+      routes: {
+        [`${webhooksPath}/wh_1/deliveries`]: [
+          {
+            id: 'dl_1',
+            event_id: 'evt_1',
+            event_type: 'auth.user.created',
+            status: 'failed',
+            attempts: 3,
+            next_attempt_at: null,
+            last_status_code: 500,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    });
+
+    await cli.run('webhooks', 'deliveries', 'wh_1');
+
+    expect(cli.stdout.join('')).toMatch(/dl_1\s+auth\.user\.created\s+failed\s+3\s+500/);
+  });
+});
+
+describe('roles management', () => {
+  const rolesPath = '/projects/shop/main/roles';
+  const viewer = {
+    id: 'rol_2',
+    key: 'viewer',
+    name: 'Viewer',
+    description: null,
+    context: 'org',
+    full_access: false,
+    scopes: [{ resource_server: 'https://api.acme.com', value: 'project:read' }],
+  };
+
+  it('lists the roles with their access', async () => {
+    const cli = harness({ routes: { [rolesPath]: [viewer] } });
+
+    await cli.run('roles', 'list');
+
+    expect(cli.stdout.join('')).toMatch(/viewer\s+Viewer\s+org\s+1 permission\(s\)/);
+  });
+
+  it('shows a role found by its id', async () => {
+    const cli = harness({ routes: { [rolesPath]: [viewer] } });
+
+    await cli.run('roles', 'get', 'rol_2');
+
+    expect(JSON.parse(cli.stdout.join(''))).toEqual(viewer);
+  });
+
+  it('names the command that lists the roles for an unknown one', async () => {
+    const cli = harness({ routes: { [rolesPath]: [viewer] } });
+
+    await expect(cli.run('roles', 'get', 'owner')).rejects.toMatchObject({
+      message: 'There is no role owner in main.',
+      hint: 'See the roles with `nulvless roles list`.',
+    });
+  });
+
+  it('deletes a role by its id after confirming', async () => {
+    const cli = harness({ routes: { [rolesPath]: [viewer] } });
+
+    await cli.run('roles', 'delete', 'viewer', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${rolesPath}/rol_2`, { organization: 'acme' });
+  });
+});
+
+describe('apis management', () => {
+  const apisPath = '/projects/shop/main/resource-servers';
+  const acme = { id: 'rs_1', identifier: 'https://api.acme.com', name: 'Acme API', description: null, created_at: null };
+  const read = { id: 'sc_1', resource_server: acme.identifier, value: 'project:read', description: null };
+
+  it('lists the APIs', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme] } });
+
+    await cli.run('apis', 'list');
+
+    expect(cli.stdout.join('')).toMatch(/https:\/\/api\.acme\.com\s+Acme API\s+rs_1/);
+  });
+
+  it('renames an API found by its identifier', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme] } });
+    cli.api.patch.mockResolvedValueOnce({ ...acme, name: 'Acme' });
+
+    await cli.run('apis', 'update', 'https://api.acme.com', '--name', 'Acme');
+
+    expect(cli.api.patch).toHaveBeenCalledWith(`${apisPath}/rs_1`, { organization: 'acme', body: { name: 'Acme' } });
+  });
+
+  it('refuses an API update with nothing to change', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme] } });
+
+    await expect(cli.run('apis', 'update', 'rs_1')).rejects.toMatchObject({ message: 'Nothing to update.' });
+    expect(cli.api.patch).not.toHaveBeenCalled();
+  });
+
+  it('deletes an API after confirming', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme] } });
+
+    await cli.run('apis', 'delete', 'rs_1', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${apisPath}/rs_1`, { organization: 'acme' });
+  });
+
+  it('lists the permissions of an API', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme], [`${apisPath}/rs_1/scopes`]: [read] } });
+
+    await cli.run('apis', 'permissions', 'list', 'https://api.acme.com');
+
+    expect(cli.stdout.join('')).toMatch(/project:read\s+sc_1/);
+  });
+
+  it('changes the description of a permission found by its value', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme], [`${apisPath}/rs_1/scopes`]: [read] } });
+    cli.api.patch.mockResolvedValueOnce({ ...read, description: 'Read projects' });
+
+    await cli.run('apis', 'permissions', 'update', 'rs_1', 'project:read', '--description', 'Read projects');
+
+    expect(cli.api.patch).toHaveBeenCalledWith(`${apisPath}/rs_1/scopes/sc_1`, {
+      organization: 'acme',
+      body: { description: 'Read projects' },
+    });
+  });
+
+  it('names the command that lists the permissions for an unknown one', async () => {
+    const cli = harness({ routes: { [apisPath]: [acme], [`${apisPath}/rs_1/scopes`]: [read] } });
+
+    await expect(cli.run('apis', 'permissions', 'remove', 'rs_1', 'project:write')).rejects.toMatchObject({
+      message: 'https://api.acme.com has no permission project:write.',
+    });
+  });
+});
+
+describe('projects get', () => {
+  const project = {
+    slug: 'shop',
+    name: 'Shop',
+    status: 'active',
+    environments: [
+      { slug: 'main', name: 'Production', status: 'active', url: 'https://shop.nulvless.co', version: 'v2' },
+      { slug: 'staging', name: 'Staging', status: 'building', url: 'https://shop-staging.nulvless.co', version: null },
+    ],
+  };
+
+  it('shows the project and a table of its environments', async () => {
+    const cli = harness({ routes: { '/projects/shop': project } });
+
+    await cli.run('projects', 'get');
+
+    expect(cli.stderr.join('')).toContain('Shop (shop): active');
+    const printed = cli.stdout.join('');
+    expect(printed).toMatch(/main\s+Production\s+active\s+https:\/\/shop\.nulvless\.co/);
+    expect(printed).toContain('staging');
+  });
+
+  it('prints the project as JSON', async () => {
+    const cli = harness({ routes: { '/projects/shop': project } });
+
+    await cli.run('projects', 'get', '--json');
+
+    expect(JSON.parse(cli.stdout.join(''))).toEqual(project);
+  });
+});
+
+describe('deleting with --yes', () => {
+  it('deletes a project', async () => {
+    const cli = harness();
+
+    await cli.run('projects', 'delete', 'shop', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith('/projects/shop', { organization: 'acme' });
+    expect(cli.stderr.join('')).toContain('Deleted shop.');
+  });
+
+  it('deletes a function', async () => {
+    const cli = harness();
+
+    await cli.run('functions', 'delete', 'checkout', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith('/projects/shop/functions/checkout', { organization: 'acme' });
+    expect(cli.stderr.join('')).toContain('Deleted checkout.');
+  });
+
+  it('empties a bucket and says how many files went', async () => {
+    const cli = harness();
+    cli.api.post.mockResolvedValueOnce({ deleted_files: 3 });
+
+    await cli.run('storage', 'buckets', 'empty', 'avatars', '--yes');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/empty`, { organization: 'acme' });
+    expect(cli.stderr.join('')).toContain('Deleted 3 file(s) from avatars.');
+  });
+
+  it('removes a deleted file for good', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'trash', 'purge', 'avatars', 'del_1', '--yes');
+
+    expect(cli.api.delete).toHaveBeenCalledWith(`${storagePath}/buckets/avatars/deleted/del_1`, { organization: 'acme' });
+  });
+});
+
+describe('storage buckets create', () => {
+  it('creates a private bucket without versioning by default', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'buckets', 'create', 'avatars');
+
+    expect(cli.api.post).toHaveBeenCalledWith(`${storagePath}/buckets`, {
+      organization: 'acme',
+      body: { id: 'avatars', versioning: 'disabled' },
+    });
+    expect(cli.stderr.join('')).toContain('Created the bucket avatars in production (main).');
+  });
+
+  it('turns versioning on when asked', async () => {
+    const cli = harness();
+
+    await cli.run('storage', 'buckets', 'create', 'avatars', '--versioning', '--env', 'staging');
+
+    expect(cli.api.post).toHaveBeenCalledWith('/projects/shop/staging/storage/buckets', {
+      organization: 'acme',
+      body: { id: 'avatars', versioning: 'enabled' },
+    });
+  });
+});

@@ -1,4 +1,4 @@
-import { SignInError } from '../errors';
+import { type CliError, type ForbiddenError, OutdatedSignInError, SignInError } from '../errors';
 import type { Platform } from '../platform';
 import { claimsOf } from '../jwt';
 
@@ -31,4 +31,11 @@ export async function permissionsMissingFrom(token: string, platform: Platform, 
   const granted = new Set(scopesOf(token));
   const catalog = await platformPermissionsOf(platform, fetchImpl);
   return catalog.filter((permission) => !granted.has(permission));
+}
+
+export function forbiddenExplainer(token: () => Promise<string>, platform: Platform, fetchImpl: typeof fetch) {
+  return async (failure: ForbiddenError): Promise<CliError> => {
+    const missing = await permissionsMissingFrom(await token(), platform, fetchImpl).catch(() => []);
+    return missing.length ? new OutdatedSignInError(missing) : failure;
+  };
 }
