@@ -38,12 +38,12 @@ export function registerUpgradeCommand(program: Command, context: ContextFactory
 
       if (plan.action === 'temporary') {
         throw new CliError('This run came from npx, so there is no installed CLI to upgrade.', {
-          hint: `Run \`npx ${PACKAGE}@latest\` to use ${latest}.`,
+          hint: `Run \`npx ${PACKAGE}@${latest}\` to use it.`,
         });
       }
       if (plan.action === 'project') {
         throw new CliError('This CLI is installed as a dependency of a project.', {
-          hint: `Update ${PACKAGE} in that project, such as with \`npm install ${PACKAGE}@latest\`.`,
+          hint: `Update ${PACKAGE} in that project, such as with \`npm install ${PACKAGE}@${latest}\`.`,
         });
       }
 

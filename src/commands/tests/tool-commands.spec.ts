@@ -187,7 +187,7 @@ describe('upgrade', () => {
 
     await expect(harness().run('upgrade')).rejects.toMatchObject({
       message: 'This run came from npx, so there is no installed CLI to upgrade.',
-      hint: 'Run `npx @nulvless/cli@latest` to use 0.5.0.',
+      hint: 'Run `npx @nulvless/cli@0.5.0` to use it.',
     });
   });
 
@@ -197,30 +197,31 @@ describe('upgrade', () => {
 
     await expect(harness().run('upgrade')).rejects.toMatchObject({
       message: 'This CLI is installed as a dependency of a project.',
+      hint: 'Update @nulvless/cli in that project, such as with `npm install @nulvless/cli@0.5.0`.',
     });
     expect(mocked.spawn).not.toHaveBeenCalled();
   });
 
   it('runs the package manager that installed the CLI', async () => {
     mocked.latestVersion.mockResolvedValueOnce('0.5.0');
-    mocked.planUpgrade.mockReturnValueOnce({ action: 'run', command: 'npm', args: ['install', '-g', '@nulvless/cli@latest'] });
+    mocked.planUpgrade.mockReturnValueOnce({ action: 'run', command: 'npm', args: ['install', '-g', '@nulvless/cli@0.5.0'] });
     mocked.spawn.mockReturnValueOnce(installerExiting(0));
     const cli = harness();
 
     await cli.run('upgrade');
 
-    expect(mocked.spawn).toHaveBeenCalledWith('npm', ['install', '-g', '@nulvless/cli@latest'], expect.anything());
+    expect(mocked.spawn).toHaveBeenCalledWith('npm', ['install', '-g', '@nulvless/cli@0.5.0'], expect.anything());
     expect(cli.stderr.join('')).toContain('Nulvless CLI upgraded to 0.5.0.');
   });
 
   it('points to the installer when it fails', async () => {
     mocked.latestVersion.mockResolvedValueOnce('0.5.0');
-    mocked.planUpgrade.mockReturnValueOnce({ action: 'run', command: 'npm', args: ['install', '-g', '@nulvless/cli@latest'] });
+    mocked.planUpgrade.mockReturnValueOnce({ action: 'run', command: 'npm', args: ['install', '-g', '@nulvless/cli@0.5.0'] });
     mocked.spawn.mockReturnValueOnce(installerExiting(1));
 
     await expect(harness().run('upgrade')).rejects.toMatchObject({
       message: 'npm could not upgrade the CLI.',
-      hint: 'Run `npm install -g @nulvless/cli@latest` yourself to see what went wrong.',
+      hint: 'Run `npm install -g @nulvless/cli@0.5.0` yourself to see what went wrong.',
     });
   });
 

@@ -24,8 +24,8 @@ export function installationOf(binaryPath: string): Installation {
   return { kind: 'project' };
 }
 
-export function upgradeCommandOf(manager: PackageManager): [string, string[]] {
-  const latest = `${PACKAGE}@latest`;
+export function upgradeCommandOf(manager: PackageManager, version: string): [string, string[]] {
+  const latest = `${PACKAGE}@${version}`;
   switch (manager) {
     case 'pnpm':
       return ['pnpm', ['add', '--global', latest]];
@@ -50,6 +50,6 @@ export function planUpgrade(current: string, latest: string, binaryPath: string)
   const installation = installationOf(binaryPath);
   if (installation.kind !== 'global') return { action: installation.kind };
 
-  const [command, args] = upgradeCommandOf(installation.manager);
+  const [command, args] = upgradeCommandOf(installation.manager, latest);
   return { action: 'run', command, args };
 }

@@ -36,11 +36,11 @@ describe('planUpgrade', () => {
   });
 
   it.each([
-    [`/usr/local/lib/${BUNDLE}`, 'npm', ['install', '--global', '@nulvless/cli@latest']],
-    [`/home/ana/.local/share/pnpm/global/5/${BUNDLE}`, 'pnpm', ['add', '--global', '@nulvless/cli@latest']],
-    [`/home/ana/.config/yarn/global/${BUNDLE}`, 'yarn', ['global', 'add', '@nulvless/cli@latest']],
-    [`/home/ana/.bun/install/global/${BUNDLE}`, 'bun', ['add', '--global', '@nulvless/cli@latest']],
-  ])('upgrades %s with the package manager that installed it', (path, command, args) => {
+    [`/usr/local/lib/${BUNDLE}`, 'npm', ['install', '--global', '@nulvless/cli@0.3.13']],
+    [`/home/ana/.local/share/pnpm/global/5/${BUNDLE}`, 'pnpm', ['add', '--global', '@nulvless/cli@0.3.13']],
+    [`/home/ana/.config/yarn/global/${BUNDLE}`, 'yarn', ['global', 'add', '@nulvless/cli@0.3.13']],
+    [`/home/ana/.bun/install/global/${BUNDLE}`, 'bun', ['add', '--global', '@nulvless/cli@0.3.13']],
+  ])('upgrades %s to the exact latest version with the package manager that installed it', (path, command, args) => {
     expect(planUpgrade('0.3.12', '0.3.13', path)).toEqual({ action: 'run', command, args });
   });
 
